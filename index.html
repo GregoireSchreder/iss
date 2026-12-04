@@ -147,6 +147,26 @@
     let trailCoords = [];
     const MAX_TRAIL_POINTS = 150;
 
+    // Lecture optionnelle de lat et lng dans l'URL (?lat=...&lng=...)
+    function getUrlCoordinates() {
+      const params = new URLSearchParams(window.location.search);
+      const rawLat = params.get('lat');
+      const rawLng = params.get('lng');
+      if (rawLat === null || rawLng === null) return null;
+
+      const lat = parseFloat(rawLat);
+      const lng = parseFloat(rawLng);
+      const isValidLat = !Number.isNaN(lat) && lat >= -90 && lat <= 90;
+      const isValidLng = !Number.isNaN(lng) && lng >= -180 && lng <= 180;
+
+      return isValidLat && isValidLng ? { lat, lng } : null;
+    }
+
+    const initialCoords = getUrlCoordinates();
+    if (initialCoords) {
+      autoFollow = false;
+    }
+
     // 1. Initialisation du globe 3D avec les tuiles OpenStreetMap
     const world = Globe()(document.getElementById('globeViz'))
       .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
@@ -193,6 +213,18 @@
       .pathDashLength(0.02)
       .pathDashGap(0.01)
       .pathDashAnimateTime(4000);
+
+    // Centrage immédiat si lat et lng sont fournis dans l'URL
+    if (initialCoords) {
+      const defaultRelAlt = 408 / 6371;
+      document.getElementById('lat').textContent = initialCoords.lat.toFixed(4) + '°';
+      document.getElementById('lng').textContent = initialCoords.lng.toFixed(4) + '°';
+      world.htmlElementsData([{ lat: initialCoords.lat, lng: initialCoords.lng, alt: defaultRelAlt }]);
+      trailCoords.push([initialCoords.lat, initialCoords.lng, defaultRelAlt]);
+      world.pathsData([trailCoords]);
+      world.pointOfView({ lat: initialCoords.lat, lng: initialCoords.lng, altitude: 1.8 }, 0);
+      updateFollowBtn();
+    }
 
     // Ajustement de la taille lors du redimensionnement de la fenêtre
     window.addEventListener('resize', () => {

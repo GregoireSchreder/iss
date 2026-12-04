@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ISS Tracker 3D — OpenStreetMap & WebGL</title>
+  <!-- Importation de Globe.gl (Three.js) -->
+  <script src="https://unpkg.com/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background-color: #050811;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #globeViz {
+      width: 100vw;
+      height: 100vh;
+    }
+    /* Panneau de télémétrie HUD */
+    .hud {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 12px;
+      padding: 18px 22px;
+      width: 310px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
+      z-index: 10;
+    }
+    .hud h1 {
+      font-size: 1.1rem;
+      color: #38bdf8;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .live-dot {
+      height: 10px;
+      width: 10px;
+      background-color: #22c55e;
+      border-radius: 50%;
+      display: inline-block;
+      box-shadow: 0 0 8px #22c55e;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.2); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.9rem;
+    }
+    .metric:last-of-type {
+      border-bottom: none;
+    }
+    .label {
+      color: #94a3b8;
+    }
+    .value {
+      font-family: "Courier New", monospace;
+      font-weight: bold;
+      color: #f8fafc;
+    }
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      flex: 1;
+      background: #0284c7;
+      color: white;
+      border: none;
+      padding: 8px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 600;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #0369a1;
+    }
+    button.secondary {
+      background: rgba(255, 255, 255, 0.1);
+    }
+    button.secondary:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+    .source-tag {
+      margin-top: 10px;
+      font-size: 0.72rem;
+      color: #64748b;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="hud">
+    <h1>
+      <span>🛰️ ISS Live Tracker</span>
+      <span class="live-dot" title="Télémétrie active"></span>
+    </h1>
+    <div class="metric">
+      <span class="label">Latitude</span>
+      <span class="value" id="lat">--.----°</span>
+    </div>
+    <div class="metric">
+      <span class="label">Longitude</span>
+      <span class="value" id="lng">--.----°</span>
+    </div>
+    <div class="metric">
+      <span class="label">Altitude</span>
+      <span class="value" id="alt">~408 km</span>
+    </div>
+    <div class="metric">
+      <span class="label">Vitesse</span>
+      <span class="value" id="vel">~27 580 km/h</span>
+    </div>
+    <div class="controls">
+      <button id="btnFollow" onclick="toggleFollow()">Suivi auto : ON</button>
+      <button class="secondary" onclick="clearTrail()">Effacer trace</button>
+    </div>
+    <div class="source-tag" id="apiSource">Connexion API...</div>
+  </div>
+
+  <div id="globeViz"></div>
+
+  <script>
+    let autoFollow = true;
+    let trailCoords = [];
+    const MAX_TRAIL_POINTS = 150;
+
+    // 1. Initialisation du globe 3D avec les tuiles OpenStreetMap
+    const world = Globe()(document.getElementById('globeViz'))
+      .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
+      .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
+      .showAtmosphere(true)
+      .atmosphereColor('#38bdf8')
+      .atmosphereAltitude(0.18)
+      // Couche HTML personnalisée pour le marqueur 3D de l'ISS en orbite
+      .htmlElementsData([])
+      .htmlLat('lat')
+      .htmlLng('lng')
+      .htmlAltitude('alt')
+      .htmlElement(d => {
+        const el = document.createElement('div');
+        el.innerHTML = `
+          <div style="
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none;
+          ">
+            <div style="font-size: 28px; filter: drop-shadow(0 0 10px #38bdf8);">🛰️</div>
+            <div style="
+              background: rgba(2, 132, 199, 0.9);
+              color: white;
+              font-size: 10px;
+              font-weight: bold;
+              padding: 2px 6px;
+              border-radius: 4px;
+              margin-top: 2px;
+              white-space: nowrap;
+            ">ISS (Zarya)</div>
+          </div>
+        `;
+        return el;
+      })
+      // Couche de trajectoire orbitale
+      .pathsData([])
+      .pathPoints(d => d)
+      .pathPointLat(p => p[0])
+      .pathPointLng(p => p[1])
+      .pathPointAlt(p => p[2])
+      .pathColor(() => '#38bdf8')
+      .pathStroke(2.5)
+      .pathDashLength(0.02)
+      .pathDashGap(0.01)
+      .pathDashAnimateTime(4000);
+
+    // Ajustement de la taille lors du redimensionnement de la fenêtre
+    window.addEventListener('resize', () => {
+      world.width(window.innerWidth).height(window.innerHeight);
+    });
+
+    // Désactive le suivi automatique si l'utilisateur manipule le globe à la souris
+    world.controls().addEventListener('start', () => {
+      if (autoFollow) {
+        autoFollow = false;
+        updateFollowBtn();
+      }
+    });
+
+    function toggleFollow() {
+      autoFollow = !autoFollow;
+      updateFollowBtn();
+      if (autoFollow && trailCoords.length > 0) {
+        const last = trailCoords[trailCoords.length - 1];
+        world.pointOfView({ lat: last[0], lng: last[1], altitude: 1.8 }, 1000);
+      }
+    }
+
+    function updateFollowBtn() {
+      const btn = document.getElementById('btnFollow');
+      btn.textContent = autoFollow ? 'Suivi auto : ON' : 'Suivi auto : OFF';
+      btn.style.background = autoFollow ? '#0284c7' : '#475569';
+    }
+
+    function clearTrail() {
+      trailCoords = [];
+      world.pathsData([]);
+    }
+
+    // 2. Récupération de la position (WhereTheISS HTTPS en priorité, Open Notify en secours)
+    async function fetchISS() {
+      let lat, lng, altKm = 408, velKmh = 27580, sourceName = '';
+
+      try {
+        const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544');
+        if (!res.ok) throw new Error('HTTP error');
+        const data = await res.json();
+        lat = data.latitude;
+        lng = data.longitude;
+        altKm = data.altitude;
+        velKmh = data.velocity;
+        sourceName = 'Source : WhereTheISS (HTTPS)';
+      } catch (e) {
+        try {
+          const resFallback = await fetch('http://api.open-notify.org/iss-now.json');
+          if (!resFallback.ok) throw new Error('Fallback HTTP error');
+          const dataFallback = await resFallback.json();
+          lat = parseFloat(dataFallback.iss_position.latitude);
+          lng = parseFloat(dataFallback.iss_position.longitude);
+          sourceName = 'Source : Open Notify';
+        } catch (err) {
+          document.getElementById('apiSource').textContent = 'Erreur réseau';
+          return;
+        }
+      }
+
+      // Mise à jour de l'interface HUD
+      document.getElementById('lat').textContent = lat.toFixed(4) + '°';
+      document.getElementById('lng').textContent = lng.toFixed(4) + '°';
+      document.getElementById('alt').textContent = altKm.toFixed(1) + ' km';
+      document.getElementById('vel').textContent = Math.round(velKmh).toLocaleString('fr-FR') + ' km/h';
+      document.getElementById('apiSource').textContent = sourceName;
+
+      // Altitude relative à l'échelle du globe (rayon terrestre = 6371 km)
+      const relativeAlt = altKm / 6371;
+
+      // Mise à jour du marqueur 3D
+      world.htmlElementsData([{ lat, lng, alt: relativeAlt }]);
+
+      // Ajout du point à la trajectoire
+      trailCoords.push([lat, lng, relativeAlt]);
+      if (trailCoords.length > MAX_TRAIL_POINTS) {
+        trailCoords.shift();
+      }
+      world.pathsData([trailCoords]);
+
+      // Centrage fluide de la caméra si le mode suivi est actif
+      if (autoFollow) {
+        world.pointOfView({ lat, lng, altitude: 1.8 }, 1500);
+      }
+    }
+
+    // Lancement initial et rafraîchissement toutes les 3 secondes
+    fetchISS();
+    setInterval(fetchISS, 3000);
+  </script>
+</body>
+</html>
